@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Calls and Mode Switching | EEM727 Virtual Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/sim.css">
+</head>
+<body>
+  <header class="site-header">
+    <button class="menu-btn" id="menuBtn" aria-label="Show or hide the section menu" aria-expanded="true">
+      <span></span><span></span><span></span>
+    </button>
+    <a class="logo" href="#aim" aria-label="EEM727 Virtual Lab home">
+      <span class="logo-mark">⚙</span>
+      <span class="logo-words"><span class="lw1">EEM727</span><span class="lw2">Virtual Lab</span>
+        <span class="logo-tag">Operating Systems · Additional Assignment</span></span>
+    </a>
+    <div class="head-right">
+      <a class="rating" href="#feedback" title="Rate this experiment">
+        <span class="star full">★</span><span class="star full">★</span><span class="star full">★</span><span class="star full">★</span><span class="star half">★</span>
+      </a>
+      <nav class="topnav" aria-label="Site">
+        <a href="#aim">HOME</a>
+        <a href="#references">REFERENCES</a>
+        <a href="#contact">CONTACT</a>
+      </nav>
+    </div>
+  </header>
+  <div class="orange-rule"></div>
+
+  <p class="area-title">Operating Systems Lab</p>
+
+  <div class="layout">
+    <nav class="sidenav" id="sidenav" aria-label="Experiment sections">
+      <button data-tab="aim" class="active">Aim</button>
+      <button data-tab="theory">Theory</button>
+      <button data-tab="objective">Objective</button>
+      <button data-tab="pretest">Pretest</button>
+      <button data-tab="procedure">Procedure</button>
+      <button data-tab="simulation">Simulation</button>
+      <button data-tab="posttest">Posttest</button>
+      <button data-tab="references">References</button>
+      <button data-tab="feedback">Feedback</button>
+    </nav>
+
+    <main>
+      <!-- ================= AIM ================= -->
+      <section id="aim" class="tab active">
+        <h2>System Calls and Mode Switching</h2>
+        <p>A user program cannot touch hardware or kernel data directly. When it needs a service such as
+          printing text, reading the keyboard or ending itself, it asks the operating system through a
+          <strong>system call</strong>. The CPU then moves from <strong>user mode</strong> to
+          <strong>kernel mode</strong>, the kernel does the work, and the CPU returns to user mode.
+          Hardware interrupts, such as the timer and I/O devices, also bring the CPU into the kernel.</p>
+        <p>The aim of this experiment is to simulate how a system call is made, how the kernel validates its
+          arguments, runs the handler and returns a value or an error, how timer and I/O interrupts and an
+          illegal privileged instruction transfer control to the kernel, and how a <strong>mode switch</strong>
+          differs from a <strong>process context switch</strong>.</p>
+      </section>
+
+      <!-- ================= THEORY ================= -->
+      <section id="theory" class="tab">
+        <h2>Theory</h2>
+        <h3>1. Dual-mode operation</h3>
+        <p>The CPU has a hardware <strong>mode bit</strong>. In <strong>kernel mode</strong> (mode bit 0, ring 0 on x86)
+          every instruction is allowed. In <strong>user mode</strong> (mode bit 1, ring 3) the CPU refuses
+          <em>privileged</em> instructions. This stops a buggy or malicious program from switching off interrupts,
+          talking to devices directly or changing memory mappings, and protects the OS and other programs.</p>
+        <table class="plain">
+          <tr><th>Ordinary instructions (any mode)</th><th>Privileged instructions (kernel mode only)</th></tr>
+          <tr><td>MOV, ADD, SUB, CMP, JMP, CALL, LOAD/STORE to own memory</td>
+              <td>CLI / STI (disable / enable interrupts), HLT (halt CPU), IN / OUT (device I/O),
+                MOV CR3 (change page table), setting the timer, changing the mode bit</td></tr>
+        </table>
+        <p>If a user program tries a privileged instruction, the CPU does not run it. It raises an exception
+          (General Protection fault, vector 13 on x86) and the kernel normally kills the program (on Linux, with SIGSEGV).</p>
+
+        <h3>2. System calls</h3>
+        <p>A system call is a controlled entry into the kernel. On Linux x86-64 the program puts the system call
+          number in <code>RAX</code> and up to three arguments in <code>RDI</code>, <code>RSI</code>, <code>RDX</code>,
+          and executes <code>SYSCALL</code>. The sequence is:</p>
+        <ol class="flow">
+          <li><strong>Trap:</strong> SYSCALL switches the CPU to kernel mode and jumps to a fixed kernel entry point. The user cannot choose where to jump.</li>
+          <li><strong>Save:</strong> the kernel saves the user registers on the process's kernel stack.</li>
+          <li><strong>Dispatch:</strong> RAX is used as an index into the <em>system call table</em>. An unknown number returns <code>-ENOSYS</code>.</li>
+          <li><strong>Validate:</strong> the kernel never trusts user arguments. It checks file descriptors (<code>-EBADF</code>), buffer addresses (<code>-EFAULT</code> if outside user space) and sizes (<code>-EINVAL</code>).</li>
+          <li><strong>Handler:</strong> the service runs in kernel mode, where it may use privileged instructions such as OUT.</li>
+          <li><strong>Return:</strong> the result goes in RAX (a negative value is an error code) and SYSRET switches back to user mode at the next instruction.</li>
+        </ol>
+        <table class="plain">
+          <tr><th>No.</th><th>Call</th><th>Arguments</th><th>Returns</th></tr>
+          <tr><td>0</td><td>read</td><td>fd, buf, len</td><td>bytes read (may block until data arrives)</td></tr>
+          <tr><td>1</td><td>write</td><td>fd, buf, len</td><td>bytes written</td></tr>
+          <tr><td>39</td><td>getpid</td><td>–</td><td>process ID</td></tr>
+          <tr><td>60</td><td>exit</td><td>status</td><td>does not return</td></tr>
+        </table>
+        <p class="small">In this lab, fd 0 is the keyboard (read only) and fd 1 and 2 are the screen (write only), valid user addresses are
+          0x1000 to 0x1FFF and the largest allowed length is 4096. Real Linux is more detailed, but the order of the checks is the same idea.</p>
+
+        <h3>3. Interrupts and exceptions</h3>
+        <p>An <strong>interrupt</strong> comes from hardware and is not related to the current instruction. The
+          <strong>timer interrupt</strong> lets the kernel take the CPU back at regular intervals, so it can share
+          the CPU between processes. An <strong>I/O interrupt</strong> tells the kernel that a device has finished,
+          for example that keyboard data is ready, so a process waiting for it can be woken.
+          An <strong>exception</strong> (trap or fault) is caused by the current instruction: SYSCALL is a deliberate
+          trap, while a privileged instruction in user mode or a bad memory access is a fault.</p>
+        <p>All three enter the kernel the same way: the CPU switches to kernel mode, saves the PC and flags,
+          and jumps to the handler listed in the interrupt descriptor table. When the handler finishes, IRET or
+          SYSRET returns to user mode.</p>
+
+        <h3>4. Mode switch versus context switch</h3>
+        <table class="plain">
+          <tr><th></th><th>Mode switch</th><th>Context switch</th></tr>
+          <tr><td>What changes</td><td>Privilege level (user ↔ kernel)</td><td>The process that owns the CPU</td></tr>
+          <tr><td>Process</td><td>Same process before and after</td><td>Different process after</td></tr>
+          <tr><td>What is saved</td><td>PC and flags (and registers) on the process's kernel stack</td><td>All registers, PC, stack pointer into the old process's PCB; the new PCB is loaded</td></tr>
+          <tr><td>Address space</td><td>Unchanged</td><td>Page table switched (CR3), TLB/cache effects</td></tr>
+          <tr><td>Cost</td><td>Small</td><td>Larger</td></tr>
+          <tr><td>When</td><td>Every system call, interrupt and exception</td><td>Only when the scheduler picks another process (blocking, exit, timer preemption)</td></tr>
+        </table>
+        <p>Every context switch happens inside the kernel, so it always comes between two mode switches, but most
+          mode switches do not lead to a context switch. For example, getpid() or an I/O interrupt that wakes another
+          process can return straight to the same process.</p>
+      </section>
+
+      <!-- ================= OBJECTIVE ================= -->
+      <section id="objective" class="tab">
+        <h2>Objective</h2>
+        <p>After completing this experiment the student will be able to:</p>
+        <ol>
+          <li>Explain user mode and kernel mode, and tell ordinary instructions apart from privileged ones.</li>
+          <li>Describe the steps of a system call: trap, dispatch, argument validation, handler and return value.</li>
+          <li>Predict the return value or error code of a system call for given arguments.</li>
+          <li>Trace what happens on a timer interrupt, an I/O interrupt and an illegal privileged instruction.</li>
+          <li>Distinguish a mode switch from a process context switch and compare their costs.</li>
+        </ol>
+      </section>
+
+      <!-- ================= PRETEST ================= -->
+      <section id="pretest" class="tab">
+        <h2>Pretest</h2>
+        <p>Check the background you need before starting. Choose one answer per question, then submit.</p>
+        <div class="quiz" data-quiz="pre"></div>
+      </section>
+
+      <!-- ================= PROCEDURE ================= -->
+      <section id="procedure" class="tab">
+        <h2>Procedure</h2>
+        <ol class="steps">
+          <li>Open the <strong>Simulation</strong> page from the menu on the left.</li>
+          <li>Choose a scenario from the list, or choose <strong>Custom program</strong> and build programs for P1 and P2 with the instruction buttons.</li>
+          <li>Set the timer quantum (0 turns the timer off), the I/O latency, and the cost of a mode switch and a context switch, then click <strong>Load</strong>.</li>
+          <li>Click <strong>Next step</strong> to perform one event. Watch the mode indicator (USER / KERNEL), the registers, the highlighted instruction, the handler steps and the process table.</li>
+          <li>Use <strong>Timer interrupt</strong> to raise a timer interrupt at any moment, and <strong>Complete I/O now</strong> to make a waiting keyboard read finish early.</li>
+          <li>Use <strong>Play</strong> to animate, or <strong>Run to end</strong> to finish. Read the event trace: blue rows are mode switches, orange rows are context switches and red rows are faults.</li>
+          <li>At the end, read the system call results (return values or error codes), the counters and the comparison of mode switches with context switches.</li>
+          <li>Trace one scenario by hand, compare it with the trace, then attempt the <strong>Posttest</strong>.</li>
+        </ol>
+      </section>
+
+      <!-- ================= SIMULATION ================= -->
+      <section id="simulation" class="tab">
+        <h2>Simulation</h2>
+
+        <div class="card setup">
+          <div class="field grow">
+            <label for="scenario">Scenario</label>
+            <select id="scenario"></select>
+          </div>
+          <div class="field"><label for="quantum">Timer quantum (instructions)</label><input id="quantum" type="number" min="0" max="20" value="0"></div>
+          <div class="field"><label for="ioLatency">I/O latency (time units)</label><input id="ioLatency" type="number" min="1" max="50" value="12"></div>
+          <div class="field"><label for="modeCost">Mode switch cost</label><input id="modeCost" type="number" min="0" max="20" value="1"></div>
+          <div class="field"><label for="ctxCost">Context switch cost</label><input id="ctxCost" type="number" min="0" max="50" value="5"></div>
+          <div class="field"><label>&nbsp;</label><button id="loadBtn" class="primary">Load</button></div>
+          <p class="scen-desc" id="scenDesc"></p>
+        </div>
+
+        <div class="card builder hidden" id="builder">
+          <div class="b-head">
+            <label>Add instructions to
+              <select id="bTarget"><option value="0">P1</option><option value="1">P2</option></select></label>
+            <button id="bUndo">Remove last</button>
+            <button id="bClear">Clear</button>
+          </div>
+          <div class="b-groups">
+            <div class="b-group">
+              <h4>Ordinary</h4>
+              <button data-b="add">ADD RBX, 1</button>
+              <button data-b="mov">MOV RBX, 7</button>
+            </div>
+            <div class="b-group">
+              <h4>System calls</h4>
+              <button data-b="getpid">getpid()</button>
+              <button data-b="write">write(fd, buf, len)</button>
+              <button data-b="read">read(0, 0x1300, 3)</button>
+              <button data-b="exit">exit(0)</button>
+              <span class="b-args">fd <input id="bFd" type="number" value="1" min="0" max="99"> buf <input id="bBuf" value="0x1200" class="wide" aria-label="Buffer address"> len <input id="bLen" type="number" value="6" min="0" max="9999">
+                number <input id="bNum" type="number" value="999" min="0" max="9999"> <button data-b="raw">SYSCALL with this number</button></span>
+            </div>
+            <div class="b-group">
+              <h4>Privileged</h4>
+              <button data-b="CLI" class="priv">CLI</button>
+              <button data-b="HLT" class="priv">HLT</button>
+              <button data-b="OUT" class="priv">OUT 0x60, AL</button>
+              <button data-b="MOV_CR3" class="priv">MOV CR3, RAX</button>
+            </div>
+          </div>
+          <div class="b-lists">
+            <div><b>P1</b> <span class="small">(buffer 0x1200 holds "Hello\n")</span><ol id="bList0" class="b-list"></ol></div>
+            <div><b>P2</b><ol id="bList1" class="b-list"></ol></div>
+          </div>
+          <p class="small">A program that reaches its end without exit() makes an implicit exit(0). Each process can hold up to 60 instructions. Try buf = 0xC0000000 (kernel address) or len = 5000 to see the kernel reject a call. Click <b>Load</b> after building.</p>
+          <p class="b-msg" id="bMsg" role="status"></p>
+        </div>
+
+        <div id="errorBox" class="error hidden" role="alert"></div>
+        <div id="infoBox" class="info hidden" role="status"></div>
+
+        <div class="card controls">
+          <button id="stepBtn" disabled>Next step</button>
+          <button id="playBtn" disabled>▶ Play</button>
+          <button id="endBtn" disabled>Run to end</button>
+          <button id="resetBtn" disabled>Reset</button>
+          <span class="ctl-sep"></span>
+          <button id="timerBtn" class="evt" disabled>⏱ Timer interrupt</button>
+          <button id="ioBtn" class="evt" disabled>⌨ Complete I/O now</button>
+          <label class="speed">Speed <input type="range" id="speed" min="150" max="1500" step="50" value="800"></label>
+          <p class="kbd-hint">Keyboard: <kbd>→</kbd> next step · <kbd>Space</kbd> play/pause · <kbd>E</kbd> run to end · <kbd>T</kbd> timer interrupt · <kbd>R</kbd> reset</p>
+        </div>
+
+        <div class="now-box" id="nowBox" aria-live="polite"></div>
+
+        <div class="sim-grid">
+          <div class="card cpu">
+            <h3>CPU</h3>
+            <div class="mode-badge" id="modeBadge">USER MODE</div>
+            <div class="mode-sub" id="modeSub">mode bit = 1 · ring 3</div>
+            <table class="kv" id="cpuTable"></table>
+            <h4>Console output</h4>
+            <pre class="console" id="console"></pre>
+          </div>
+          <div class="card prog">
+            <h3>Programs</h3>
+            <div id="progs"></div>
+          </div>
+          <div class="card kern">
+            <h3>Kernel</h3>
+            <div class="handler" id="handler"></div>
+            <h4>Process table (PCBs)</h4>
+            <div class="pcb-wrap"><table class="pcb" id="pcb"></table></div>
+          </div>
+        </div>
+
+        <div class="card counters" id="counters"></div>
+
+        <div class="card">
+          <h3>Privilege timeline</h3>
+          <p class="small tl-help">One column per event, left to right. Top row: the CPU mode after the event (U = user, K = kernel).
+            Bottom row: the process that owns the CPU. A mode switch changes only the top row; a context switch (⇄) changes the bottom row.</p>
+          <div class="tl-wrap"><div class="tl" id="timeline"></div></div>
+        </div>
+
+        <div class="card">
+          <h3>Event trace</h3>
+          <div class="legend">
+            <span class="lg lg-user">ordinary instruction</span><span class="lg lg-trap">trap / interrupt</span>
+            <span class="lg lg-mode">mode switch</span><span class="lg lg-ctx">context switch</span>
+            <span class="lg lg-kernel">kernel handler</span><span class="lg lg-fault">fault</span>
+          </div>
+          <div class="trace-wrap tall"><table class="trace" id="trace"></table></div>
+        </div>
+
+        <div class="card hidden" id="results">
+          <h3>Results</h3>
+          <div id="resultBody"></div>
+        </div>
+      </section>
+
+      <!-- ================= POSTTEST ================= -->
+      <section id="posttest" class="tab">
+        <h2>Posttest</h2>
+        <p>Answer these after running the simulation.</p>
+        <div class="quiz" data-quiz="post"></div>
+      </section>
+
+      <!-- ================= REFERENCES ================= -->
+      <section id="references" class="tab">
+        <h2>References</h2>
+        <ol>
+          <li>A. Silberschatz, P. B. Galvin, G. Gagne, <em>Operating System Concepts</em>, Wiley — chapters on operating-system structures (dual-mode operation, system calls) and processes (context switch).</li>
+          <li>W. Stallings, <em>Operating Systems: Internals and Design Principles</em>, Pearson — execution modes, interrupts and process switching.</li>
+          <li>A. S. Tanenbaum, H. Bos, <em>Modern Operating Systems</em>, Pearson — system calls and interrupts.</li>
+          <li>R. H. Arpaci-Dusseau, A. C. Arpaci-Dusseau, <em>Operating Systems: Three Easy Pieces</em> — "Limited Direct Execution" chapter.</li>
+          <li>Linux man-pages: syscall(2), read(2), write(2), errno(3).</li>
+          <li>Virtual Labs, Ministry of Education, Govt. of India — <a href="https://www.vlab.co.in" target="_blank" rel="noopener">www.vlab.co.in</a></li>
+        </ol>
+      </section>
+
+      <!-- ================= FEEDBACK ================= -->
+      <section id="feedback" class="tab">
+        <h2>Feedback</h2>
+        <p>Tell us how useful this experiment was. Your rating and comments help us improve the lab.</p>
+        <form id="fbForm" class="card fb">
+          <fieldset class="stars" aria-label="Rating">
+            <legend>How would you rate this experiment?</legend>
+            <input type="radio" id="s5" name="rate" value="5"><label for="s5" title="5 stars">★</label>
+            <input type="radio" id="s4" name="rate" value="4"><label for="s4" title="4 stars">★</label>
+            <input type="radio" id="s3" name="rate" value="3"><label for="s3" title="3 stars">★</label>
+            <input type="radio" id="s2" name="rate" value="2"><label for="s2" title="2 stars">★</label>
+            <input type="radio" id="s1" name="rate" value="1"><label for="s1" title="1 star">★</label>
+          </fieldset>
+          <label class="fb-q">Was the simulation easy to follow?
+            <select id="fbEase"><option>Yes</option><option>Somewhat</option><option>No</option></select></label>
+          <label class="fb-q">Comments or suggestions
+            <textarea id="fbText" rows="4" placeholder="What worked well? What was confusing?"></textarea></label>
+          <button type="submit" class="primary">Submit Feedback</button>
+          <p id="fbMsg" class="fb-msg" role="status"></p>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <footer class="site-footer" id="contact">
+    <div class="site-footer-inner">
+      <div>
+        <h4>Community Links</h4>
+        <p><a href="https://www.vlab.co.in" target="_blank" rel="noopener">Virtual Labs (vlab.co.in)</a><br>
+           <a href="https://cse11-iiith.vlabs.ac.in/" target="_blank" rel="noopener">Computer Organisation Lab, IIIT Hyderabad</a><br>
+           <a href="https://man7.org/linux/man-pages/man2/syscall.2.html" target="_blank" rel="noopener">Linux syscall(2) manual</a></p>
+      </div>
+      <div>
+        <h4>Contact Us</h4>
+        <p>Lavi Verma · Roll No. 2301381<br>Daya Kumari · Roll No. 2301368<br>EEM727 Operating Systems</p>
+      </div>
+      <div>
+        <h4>About</h4>
+        <p>Student project for EEM727 (Additional Assignment, Problem 11), built in the Virtual Labs experiment format.</p>
+      </div>
+    </div>
+    <p class="copy">Educational project · Not an official Virtual Labs (MoE) page</p>
+  </footer>
+
+  <script src="js/kernel.js"></script>
+  <script src="js/quiz.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
