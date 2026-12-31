@@ -4,7 +4,9 @@ EEM727 Operating Systems · Additional Assignment · **Problem 11**
 
 Team: Lavi Verma (S. No. 21, 2301381) and Daya Kumari (S. No. 17, 2301368)
 
-Live demo: `<add your Vercel link here>`
+Live demo: https://syscall-vlab.vercel.app/
+
+Source code: https://github.com/Lavi-Verma26/syscall-vlab
 
 An interactive lab that simulates a small CPU and kernel. It shows user and kernel
 mode, ordinary and privileged instructions, system calls with argument validation and
